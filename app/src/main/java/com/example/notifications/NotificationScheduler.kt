@@ -2,6 +2,7 @@ package com.example.notifications
 
 import android.content.Context
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.Calendar
@@ -35,6 +36,11 @@ class NotificationScheduler(private val context: Context) {
 
     fun cancelDailyReminder() {
         WorkManager.getInstance(context).cancelUniqueWork(DAILY_WORK_NAME)
+    }
+
+    fun sendTestReminderNow() {
+        val request = OneTimeWorkRequestBuilder<DailyGraceWorker>().build()
+        WorkManager.getInstance(context).enqueue(request)
     }
 
     companion object {

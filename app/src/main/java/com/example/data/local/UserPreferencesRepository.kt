@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.util.SacredCalendar
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +29,14 @@ data class StoredPreferences(
     val lastHeartMood: String = "",
     val lastOpenedEpochDay: Long = 0L,
     val isReturningAfterGap: Boolean = false,
-    val pendingWebhookSync: Boolean = false
+    val pendingWebhookSync: Boolean = false,
+    val bookmarkedDays: Set<Int> = emptySet(),
+    val trustedContactName: String = "",
+    val trustedContactPhone: String = "",
+    val listenedPodcastIds: Set<String> = emptySet(),
+    val lastPodcastTrackId: String = "",
+    val lastPodcastTurnIndex: Int = 0,
+    val lastCloudSyncAtMillis: Long = 0L
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -46,6 +54,13 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_OPENED_EPOCH_DAY = longPreferencesKey("last_opened_epoch_day")
         val RETURNING_AFTER_GAP = booleanPreferencesKey("returning_after_gap")
         val PENDING_WEBHOOK_SYNC = booleanPreferencesKey("pending_webhook_sync")
+        val BOOKMARKED_DAYS = stringSetPreferencesKey("bookmarked_days")
+        val TRUSTED_CONTACT_NAME = stringPreferencesKey("trusted_contact_name")
+        val TRUSTED_CONTACT_PHONE = stringPreferencesKey("trusted_contact_phone")
+        val LISTENED_PODCAST_IDS = stringSetPreferencesKey("listened_podcast_ids")
+        val LAST_PODCAST_TRACK_ID = stringPreferencesKey("last_podcast_track_id")
+        val LAST_PODCAST_TURN_INDEX = intPreferencesKey("last_podcast_turn_index")
+        val LAST_CLOUD_SYNC_AT = longPreferencesKey("last_cloud_sync_at")
     }
 
     val preferencesFlow: Flow<StoredPreferences> = context.dataStore.data.map { prefs ->
@@ -54,6 +69,11 @@ class UserPreferencesRepository(private val context: Context) {
             "light" -> false
             else -> null
         }
+        val bookmarks = prefs[Keys.BOOKMARKED_DAYS]
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.filter { it in 1..365 }
+            ?.toSet()
+            ?: emptySet()
         StoredPreferences(
             isPremiumUnlocked = prefs[Keys.IS_PREMIUM_UNLOCKED] ?: false,
             userEmail = prefs[Keys.USER_EMAIL] ?: "",
@@ -66,7 +86,14 @@ class UserPreferencesRepository(private val context: Context) {
             lastHeartMood = prefs[Keys.LAST_HEART_MOOD] ?: "",
             lastOpenedEpochDay = prefs[Keys.LAST_OPENED_EPOCH_DAY] ?: 0L,
             isReturningAfterGap = prefs[Keys.RETURNING_AFTER_GAP] ?: false,
-            pendingWebhookSync = prefs[Keys.PENDING_WEBHOOK_SYNC] ?: false
+            pendingWebhookSync = prefs[Keys.PENDING_WEBHOOK_SYNC] ?: false,
+            bookmarkedDays = bookmarks,
+            trustedContactName = prefs[Keys.TRUSTED_CONTACT_NAME] ?: "",
+            trustedContactPhone = prefs[Keys.TRUSTED_CONTACT_PHONE] ?: "",
+            listenedPodcastIds = prefs[Keys.LISTENED_PODCAST_IDS] ?: emptySet(),
+            lastPodcastTrackId = prefs[Keys.LAST_PODCAST_TRACK_ID] ?: "",
+            lastPodcastTurnIndex = (prefs[Keys.LAST_PODCAST_TURN_INDEX] ?: 0).coerceAtLeast(0),
+            lastCloudSyncAtMillis = prefs[Keys.LAST_CLOUD_SYNC_AT] ?: 0L
         )
     }
 
@@ -118,6 +145,71 @@ class UserPreferencesRepository(private val context: Context) {
                 false -> "light"
                 null -> "system"
             }
+        }
+    }
+
+    suspend fun toggleBookmark(dayNumber: Int): Boolean {
+        val clamped = dayNumber.coerceIn(1, 365).toString()
+        var nowBookmarked = false
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.BOOKMARKED_DAYS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(clamped)) {
+                current.remove(clamped)
+                nowBookmarked = false
+            } else {
+                current.add(clamped)
+                nowBookmarked = true
+            }
+            prefs[Keys.BOOKMARKED_DAYS] = current
+        }
+        return nowBookmarked
+    }
+
+    suspend fun mergeBookmarkedDays(days: Set<Int>) {
+        if (days.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.BOOKMARKED_DAYS]?.toMutableSet() ?: mutableSetOf()
+            days.filter { it in 1..365 }.forEach { current.add(it.toString()) }
+            prefs[Keys.BOOKMARKED_DAYS] = current
+        }
+    }
+
+    suspend fun setTrustedContact(name: String, phone: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TRUSTED_CONTACT_NAME] = name.trim().take(60)
+            prefs[Keys.TRUSTED_CONTACT_PHONE] = phone.trim().take(30)
+        }
+    }
+
+    suspend fun markPodcastListened(trackId: String) {
+        val cleaned = trackId.trim()
+        if (cleaned.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LISTENED_PODCAST_IDS]?.toMutableSet() ?: mutableSetOf()
+            current.add(cleaned)
+            prefs[Keys.LISTENED_PODCAST_IDS] = current
+        }
+    }
+
+    suspend fun mergeListenedPodcastIds(trackIds: Set<String>) {
+        if (trackIds.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LISTENED_PODCAST_IDS]?.toMutableSet() ?: mutableSetOf()
+            trackIds.filter { it.isNotBlank() }.forEach { current.add(it.trim()) }
+            prefs[Keys.LISTENED_PODCAST_IDS] = current
+        }
+    }
+
+    suspend fun saveLastPodcastPlayback(trackId: String, turnIndex: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_PODCAST_TRACK_ID] = trackId.trim()
+            prefs[Keys.LAST_PODCAST_TURN_INDEX] = turnIndex.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setLastCloudSyncAt(timestampMillis: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_CLOUD_SYNC_AT] = timestampMillis
         }
     }
 }

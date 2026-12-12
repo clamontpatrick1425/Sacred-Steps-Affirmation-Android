@@ -10,6 +10,7 @@ import com.example.domain.model.Affirmation
 import com.example.domain.model.HeartMood
 import com.example.domain.model.JournalEntry
 import com.example.domain.model.UserProgress
+import com.example.firebase.CloudSyncRepository
 import com.example.journal.MonthlyJournalRepository
 import com.example.journal.MonthlyTransformationJournal
 import com.example.notifications.NotificationScheduler
@@ -34,19 +35,25 @@ data class SacredStepsUiState(
     val monthlyJournals: List<MonthlyTransformationJournal> = emptyList(),
     val monthlyJournalResponses: Map<String, String> = emptyMap(),
     val showGroundingSheet: Boolean = false,
+    val showGuideSheet: Boolean = false,
     val showUnlockDialog: Boolean = false,
     val pendingUnlockTargetDay: Int? = null,
     val isUnlockSubmitting: Boolean = false,
     val unlockErrorMessage: String? = null,
+    val isCloudSyncing: Boolean = false,
+    val cloudSyncError: String? = null,
     val snackbarMessage: String? = null
 )
 
 private data class ModalUiState(
     val showGroundingSheet: Boolean = false,
+    val showGuideSheet: Boolean = false,
     val showUnlockDialog: Boolean = false,
     val pendingUnlockTargetDay: Int? = null,
     val isUnlockSubmitting: Boolean = false,
     val unlockErrorMessage: String? = null,
+    val isCloudSyncing: Boolean = false,
+    val cloudSyncError: String? = null,
     val snackbarMessage: String? = null
 )
 
@@ -54,7 +61,8 @@ class DailyAffirmationViewModel(
     private val affirmationRepository: AffirmationRepository,
     private val journalRepository: JournalRepository,
     private val monthlyJournalRepository: MonthlyJournalRepository,
-    private val notificationScheduler: NotificationScheduler
+    private val notificationScheduler: NotificationScheduler,
+    private val cloudSyncRepository: CloudSyncRepository? = null
 ) : ViewModel() {
 
     private val modalState = MutableStateFlow(ModalUiState())
@@ -110,10 +118,13 @@ class DailyAffirmationViewModel(
             monthlyJournals = monthlyJournals,
             monthlyJournalResponses = core.monthlyResponses,
             showGroundingSheet = modals.showGroundingSheet,
+            showGuideSheet = modals.showGuideSheet,
             showUnlockDialog = modals.showUnlockDialog,
             pendingUnlockTargetDay = modals.pendingUnlockTargetDay,
             isUnlockSubmitting = modals.isUnlockSubmitting,
             unlockErrorMessage = modals.unlockErrorMessage,
+            isCloudSyncing = modals.isCloudSyncing,
+            cloudSyncError = modals.cloudSyncError,
             snackbarMessage = modals.snackbarMessage
         )
     }.stateIn(
@@ -160,6 +171,18 @@ class DailyAffirmationViewModel(
         }
     }
 
+    fun toggleBookmark(dayNumber: Int) {
+        viewModelScope.launch {
+            val saved = affirmationRepository.toggleBookmark(dayNumber)
+            val msg = if (saved) {
+                "Day $dayNumber saved to your Favorites."
+            } else {
+                "Day $dayNumber removed from Favorites."
+            }
+            modalState.update { it.copy(snackbarMessage = msg) }
+        }
+    }
+
     fun saveJournalEntry(dayNumber: Int, text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -172,6 +195,17 @@ class DailyAffirmationViewModel(
             )
             modalState.update {
                 it.copy(snackbarMessage = "Saved safely to your private journal.")
+            }
+        }
+    }
+
+    fun updateJournalEntry(entry: JournalEntry, updatedText: String) {
+        val trimmed = updatedText.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            journalRepository.updateJournalEntry(entry, trimmed)
+            modalState.update {
+                it.copy(snackbarMessage = "Reflection updated.")
             }
         }
     }
@@ -194,12 +228,32 @@ class DailyAffirmationViewModel(
         }
     }
 
+    fun saveTrustedContact(name: String, phone: String) {
+        viewModelScope.launch {
+            affirmationRepository.saveTrustedContact(name, phone)
+            val msg = if (phone.isBlank()) {
+                "Trusted support contact cleared."
+            } else {
+                "Trusted support contact saved privately on this device."
+            }
+            modalState.update { it.copy(snackbarMessage = msg) }
+        }
+    }
+
     fun openGrounding() {
         modalState.update { it.copy(showGroundingSheet = true) }
     }
 
     fun dismissGrounding() {
         modalState.update { it.copy(showGroundingSheet = false) }
+    }
+
+    fun openGuide() {
+        modalState.update { it.copy(showGuideSheet = true, showGroundingSheet = false) }
+    }
+
+    fun dismissGuide() {
+        modalState.update { it.copy(showGuideSheet = false) }
     }
 
     fun openUnlockDialog(targetDay: Int? = null) {
@@ -280,10 +334,95 @@ class DailyAffirmationViewModel(
         }
     }
 
+    fun sendTestReminder() {
+        notificationScheduler.sendTestReminderNow()
+        modalState.update {
+            it.copy(snackbarMessage = "Sending today's grace reminder preview now.")
+        }
+    }
+
     fun setDarkModeOverride(override: Boolean?) {
         viewModelScope.launch {
             affirmationRepository.setDarkModeOverride(override)
         }
+    }
+
+    fun backupSanctuaryToCloud() {
+        val repo = cloudSyncRepository ?: return
+        if (modalState.value.isCloudSyncing) return
+        modalState.update { it.copy(isCloudSyncing = true, cloudSyncError = null) }
+        viewModelScope.launch {
+            val snapshot = uiState.value
+            val walkedDays = affirmationRepository.getWalkedDaysSnapshot()
+            val listenedIds = affirmationRepository.getListenedPodcastIdsSnapshot()
+
+            val result = repo.backupToCloud(
+                walkedDays = walkedDays,
+                bookmarkedDays = snapshot.userProgress.bookmarkedDays,
+                listenedPodcastIds = listenedIds,
+                lastHeartMood = snapshot.userProgress.lastHeartMood,
+                dailyEntries = snapshot.allJournalEntries,
+                monthlyResponses = snapshot.monthlyJournalResponses
+            )
+
+            result.onSuccess { summary ->
+                affirmationRepository.setLastCloudSyncAt(System.currentTimeMillis())
+                modalState.update {
+                    it.copy(
+                        isCloudSyncing = false,
+                        cloudSyncError = null,
+                        snackbarMessage = "Backed up ${summary.walkedDaysCount} steps, ${summary.dailyReflectionsCount} reflections & ${summary.monthlyNotesCount} monthly notes."
+                    )
+                }
+            }.onFailure { err ->
+                modalState.update {
+                    it.copy(
+                        isCloudSyncing = false,
+                        cloudSyncError = err.localizedMessage ?: "Cloud backup failed. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun restoreSanctuaryFromCloud() {
+        val repo = cloudSyncRepository ?: return
+        if (modalState.value.isCloudSyncing) return
+        modalState.update { it.copy(isCloudSyncing = true, cloudSyncError = null) }
+        viewModelScope.launch {
+            val result = repo.restoreFromCloud()
+            result.onSuccess { payload ->
+                affirmationRepository.mergeCloudProgress(
+                    walkedDays = payload.walkedDays,
+                    bookmarkedDays = payload.bookmarkedDays,
+                    listenedPodcastIds = payload.listenedPodcastIds,
+                    lastHeartMood = payload.lastHeartMood
+                )
+                val (dailyAdded, monthlyAdded) = journalRepository.mergeCloudJournals(
+                    cloudDaily = payload.dailyReflections,
+                    cloudMonthly = payload.monthlyResponses
+                )
+                affirmationRepository.setLastCloudSyncAt(System.currentTimeMillis())
+                modalState.update {
+                    it.copy(
+                        isCloudSyncing = false,
+                        cloudSyncError = null,
+                        snackbarMessage = "Restored ${payload.walkedDays.size} steps, $dailyAdded reflections & $monthlyAdded monthly notes."
+                    )
+                }
+            }.onFailure { err ->
+                modalState.update {
+                    it.copy(
+                        isCloudSyncing = false,
+                        cloudSyncError = err.localizedMessage ?: "Cloud restore failed. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun showSnackbar(message: String) {
+        modalState.update { it.copy(snackbarMessage = message) }
     }
 
     fun prepareJournalExport(onReady: (String) -> Unit) {
@@ -310,7 +449,8 @@ class DailyAffirmationViewModel(
             affirmationRepository: AffirmationRepository,
             journalRepository: JournalRepository,
             monthlyJournalRepository: MonthlyJournalRepository,
-            notificationScheduler: NotificationScheduler
+            notificationScheduler: NotificationScheduler,
+            cloudSyncRepository: CloudSyncRepository
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -318,7 +458,8 @@ class DailyAffirmationViewModel(
                     affirmationRepository = affirmationRepository,
                     journalRepository = journalRepository,
                     monthlyJournalRepository = monthlyJournalRepository,
-                    notificationScheduler = notificationScheduler
+                    notificationScheduler = notificationScheduler,
+                    cloudSyncRepository = cloudSyncRepository
                 ) as T
             }
         }

@@ -2,11 +2,6 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,19 +20,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -56,7 +51,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +64,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.podcast.PlayablePodcastTrack
 import com.example.podcast.PodcastDialogueTurn
-import com.example.podcast.PodcastHost
 import com.example.podcast.PodcastPlaybackStatus
+import com.example.podcast.PodcastSleepTimerOption
 import com.example.podcast.PodcastUiState
 import com.example.ui.theme.LocalSacredColors
 import java.util.Locale
@@ -88,6 +82,7 @@ fun PodcastEpisodePlayerView(
     onSkipBack15: () -> Unit,
     onSkipForward15: () -> Unit,
     onSetSpeed: (Float) -> Unit,
+    onSetSleepTimer: (PodcastSleepTimerOption) -> Unit,
     onPreviousTurn: () -> Unit,
     onNextTurn: () -> Unit,
     onSelectTurn: (Int) -> Unit,
@@ -175,21 +170,6 @@ fun PodcastEpisodePlayerView(
                 }
             }
 
-            item(key = "player_studio_deck") {
-                PodcastStudioDeck(
-                    track = track,
-                    uiState = uiState,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSeek = onSeek,
-                    onSkipBack15 = onSkipBack15,
-                    onSkipForward15 = onSkipForward15,
-                    onSetSpeed = onSetSpeed,
-                    onPreviousTurn = onPreviousTurn,
-                    onNextTurn = onNextTurn,
-                    onPrepareOffline = onPrepareOffline
-                )
-            }
-
             if (!uiState.isMurfConfigured) {
                 item(key = "murf_key_notice") {
                     Surface(
@@ -226,16 +206,46 @@ fun PodcastEpisodePlayerView(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("podcast_player_error_card")
                     ) {
-                        Text(
-                            text = uiState.errorMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = uiState.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = onTogglePlayPause,
+                                modifier = Modifier.testTag("podcast_error_retry_button")
+                            ) {
+                                Text(text = stringResource(R.string.podcast_status_error))
+                            }
+                        }
                     }
                 }
+            }
+
+            item(key = "player_studio_deck") {
+                PodcastStudioDeck(
+                    track = track,
+                    uiState = uiState,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSeek = onSeek,
+                    onSkipBack15 = onSkipBack15,
+                    onSkipForward15 = onSkipForward15,
+                    onSetSpeed = onSetSpeed,
+                    onSetSleepTimer = onSetSleepTimer,
+                    onPreviousTurn = onPreviousTurn,
+                    onNextTurn = onNextTurn,
+                    onPrepareOffline = onPrepareOffline
+                )
             }
 
             if (uiState.statusBanner != null) {
@@ -320,27 +330,15 @@ private fun PodcastStudioDeck(
     onSkipBack15: () -> Unit,
     onSkipForward15: () -> Unit,
     onSetSpeed: (Float) -> Unit,
+    onSetSleepTimer: (PodcastSleepTimerOption) -> Unit,
     onPreviousTurn: () -> Unit,
     onNextTurn: () -> Unit,
     onPrepareOffline: () -> Unit
 ) {
     val sacredColors = LocalSacredColors.current
-    val activeTurn = uiState.activeTurn
-    val activeHost = activeTurn?.host ?: uiState.activePresenter
     val speakerAccent = sacredColors.dawnGold
     val allCached = uiState.dialogueTurns.isNotEmpty() &&
         uiState.cachedTurnIndices.size >= uiState.dialogueTurns.size
-
-    val pulseTransition = rememberInfiniteTransition(label = "speakerPulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "speakerPulseAlpha"
-    )
 
     val durationFloat = if (uiState.durationMs > 0L) uiState.durationMs.toFloat() else 1f
     val currentPosFloat = uiState.currentPositionMs.coerceIn(0L, uiState.durationMs.coerceAtLeast(1L)).toFloat()
@@ -417,70 +415,6 @@ private fun PodcastStudioDeck(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
-                    border = BorderStroke(
-                        1.dp,
-                        speakerAccent.copy(
-                            alpha = if (uiState.playbackStatus == PodcastPlaybackStatus.PLAYING) {
-                                pulseAlpha
-                            } else {
-                                0.5f
-                            }
-                        )
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(speakerAccent.copy(alpha = 0.28f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${activeHost.displayName} · ${activeHost.roleLabel}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = activeTurn?.let { "${it.timestampLabel} · ${it.sectionLabel}" }
-                                    ?: track.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = when (uiState.playbackStatus) {
-                                PodcastPlaybackStatus.SYNTHESIZING -> stringResource(R.string.podcast_status_synthesizing)
-                                PodcastPlaybackStatus.PLAYING -> stringResource(R.string.podcast_status_playing)
-                                PodcastPlaybackStatus.PAUSED -> stringResource(R.string.podcast_status_paused)
-                                PodcastPlaybackStatus.ERROR -> stringResource(R.string.podcast_status_error)
-                                PodcastPlaybackStatus.IDLE -> stringResource(R.string.podcast_status_ready)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = speakerAccent
-                        )
-                    }
-                }
-
                 // Interactive Media3 Scrubber with MM:SS timestamps
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Slider(
@@ -544,21 +478,38 @@ private fun PodcastStudioDeck(
                         )
                     }
 
-                    IconButton(
+                    Surface(
                         onClick = onSkipBack15,
                         enabled = uiState.durationMs > 0L,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.onPrimary.copy(
+                            alpha = if (uiState.durationMs > 0L) 0.14f else 0.06f
+                        ),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(width = 58.dp, height = 48.dp)
                             .testTag("podcast_skip_back_15_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Replay,
-                            contentDescription = stringResource(R.string.podcast_rewind_15),
-                            tint = MaterialTheme.colorScheme.onPrimary.copy(
-                                alpha = if (uiState.durationMs > 0L) 0.95f else 0.35f
-                            ),
-                            modifier = Modifier.size(28.dp)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FastRewind,
+                                contentDescription = stringResource(R.string.podcast_rewind_15),
+                                tint = MaterialTheme.colorScheme.onPrimary.copy(
+                                    alpha = if (uiState.durationMs > 0L) 0.96f else 0.35f
+                                ),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "-15s",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(
+                                    alpha = if (uiState.durationMs > 0L) 0.96f else 0.35f
+                                )
+                            )
+                        }
                     }
 
                     FilledIconButton(
@@ -596,21 +547,38 @@ private fun PodcastStudioDeck(
                         }
                     }
 
-                    IconButton(
+                    Surface(
                         onClick = onSkipForward15,
                         enabled = uiState.durationMs > 0L,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.onPrimary.copy(
+                            alpha = if (uiState.durationMs > 0L) 0.14f else 0.06f
+                        ),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(width = 58.dp, height = 48.dp)
                             .testTag("podcast_skip_forward_15_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Forward10,
-                            contentDescription = stringResource(R.string.podcast_forward_15),
-                            tint = MaterialTheme.colorScheme.onPrimary.copy(
-                                alpha = if (uiState.durationMs > 0L) 0.95f else 0.35f
-                            ),
-                            modifier = Modifier.size(28.dp)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FastForward,
+                                contentDescription = stringResource(R.string.podcast_forward_15),
+                                tint = MaterialTheme.colorScheme.onPrimary.copy(
+                                    alpha = if (uiState.durationMs > 0L) 0.96f else 0.35f
+                                ),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "+15s",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(
+                                    alpha = if (uiState.durationMs > 0L) 0.96f else 0.35f
+                                )
+                            )
+                        }
                     }
 
                     IconButton(
@@ -663,6 +631,77 @@ private fun PodcastStudioDeck(
                             ),
                             modifier = Modifier.testTag("podcast_speed_${speed}x")
                         )
+                    }
+                }
+
+                // Sleep Timer Selector Row (Off / 10m / 15m / End of Ep)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = sacredColors.dawnGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.podcast_sleep_timer_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                            )
+                        }
+                        if (uiState.sleepTimerRemainingSec > 0) {
+                            Text(
+                                text = formatAudioDuration(uiState.sleepTimerRemainingSec * 1000L),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = sacredColors.dawnGold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PodcastSleepTimerOption.entries.forEach { option ->
+                            val selected = uiState.sleepTimerOption == option
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSetSleepTimer(option) },
+                                label = {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = sacredColors.dawnGold,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onTertiary,
+                                    containerColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
+                                    labelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f),
+                                    selectedBorderColor = sacredColors.dawnGold
+                                ),
+                                modifier = Modifier.testTag("podcast_sleep_${option.name.lowercase()}")
+                            )
+                        }
                     }
                 }
 

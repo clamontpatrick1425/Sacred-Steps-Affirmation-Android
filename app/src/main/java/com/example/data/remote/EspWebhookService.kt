@@ -19,9 +19,9 @@ import java.util.concurrent.TimeUnit
 data class EspUnlockPayload(
     val name: String,
     val email: String,
-    @Json(name = "esp_provider")
+    @param:Json(name = "esp_provider")
     val espProvider: String = "Resend",
-    @Json(name = "guide_requested")
+    @param:Json(name = "guide_requested")
     val guideRequested: String = "30-day-redemption-prayer-guide",
     val source: String = "sacred-steps-android",
     val timestamp: Long = System.currentTimeMillis()

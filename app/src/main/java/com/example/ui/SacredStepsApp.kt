@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Settings
@@ -59,9 +59,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.guide.GuideUiState
+import com.example.guide.GuideViewModel
 import com.example.podcast.PodcastUiState
 import com.example.podcast.PodcastViewModel
 import com.example.ui.components.GroundingSanctuarySheet
+import com.example.ui.components.GuideCompanionSheet
 import com.example.ui.components.UnlockJourneyDialog
 import com.example.ui.screens.JourneyScreen
 import com.example.ui.screens.PodcastEpisodePlayerView
@@ -124,7 +127,9 @@ fun SacredStepsApp(
     uiState: SacredStepsUiState,
     viewModel: DailyAffirmationViewModel,
     podcastUiState: PodcastUiState,
-    podcastViewModel: PodcastViewModel
+    podcastViewModel: PodcastViewModel,
+    guideUiState: GuideUiState,
+    guideViewModel: GuideViewModel
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -172,7 +177,7 @@ fun SacredStepsApp(
                             }
                             Column {
                                 Text(
-                                    text = "${dateInfo.weekdayFull}, ${dateInfo.monthName} ${dateInfo.dayOfMonth} · Week ${currentAff.weekNumber}",
+                                    text = "${dateInfo.weekdayShort}, ${dateInfo.monthShortName} ${dateInfo.dayOfMonth} · Wk ${currentAff.weekNumber}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = sacredColors.dawnGold
                                 )
@@ -192,6 +197,35 @@ fun SacredStepsApp(
                         }
                     },
                     actions = {
+                        // 1-tap "The Guide" spiritual companion pill
+                        Surface(
+                            onClick = { viewModel.openGuide() },
+                            shape = MaterialTheme.shapes.large,
+                            color = sacredColors.dawnGoldContainer,
+                            border = BorderStroke(1.dp, sacredColors.dawnGold.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .testTag("open_guide_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Open The Guide companion",
+                                    tint = sacredColors.dawnGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_open_guide),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
                         // 1-tap Grounding / SOS pill accessible from EVERY screen
                         Surface(
                             onClick = { viewModel.openGrounding() },
@@ -199,19 +233,19 @@ fun SacredStepsApp(
                             color = sacredColors.sageContainer,
                             border = BorderStroke(1.dp, sacredColors.sage.copy(alpha = 0.5f)),
                             modifier = Modifier
-                                .padding(end = 16.dp)
+                                .padding(end = 12.dp)
                                 .testTag("sos_breathe_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Spa,
                                     contentDescription = "Open grounding sanctuary",
                                     tint = sacredColors.sage,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.action_ground_yourself),
@@ -318,7 +352,14 @@ fun SacredStepsApp(
                                 onSelectDay = { day -> viewModel.selectDay(day) },
                                 onSelectHeartMood = { mood -> viewModel.selectHeartMood(mood) },
                                 onToggleWalked = { viewModel.toggleCurrentDayWalked() },
+                                onToggleBookmark = { day -> viewModel.toggleBookmark(day) },
+                                onListenToDayPodcast = { day ->
+                                    podcastViewModel.openDailyEpisodeByDayOfYear(day, autoPlay = true)
+                                },
                                 onSaveJournal = { day, text -> viewModel.saveJournalEntry(day, text) },
+                                onUpdateJournal = { entry, updatedText ->
+                                    viewModel.updateJournalEntry(entry, updatedText)
+                                },
                                 onDeleteJournal = { id -> viewModel.deleteJournalEntry(id) },
                                 onSubmitUnlock = { email, firstName, espProvider ->
                                     viewModel.submitUnlockEmail(email, firstName, espProvider)
@@ -330,7 +371,8 @@ fun SacredStepsApp(
                             PodcastsScreen(
                                 uiState = podcastUiState,
                                 onSelectMonth = { monthNum -> podcastViewModel.selectMonth(monthNum) },
-                                onOpenTrack = { track, autoPlay -> podcastViewModel.openTrack(track, autoPlay) }
+                                onOpenTrack = { track, autoPlay -> podcastViewModel.openTrack(track, autoPlay) },
+                                onResumeLastTrack = { podcastViewModel.resumeLastPlayedEpisode() }
                             )
                         }
                         composable(SacredRoutes.JOURNEY) {
@@ -338,6 +380,7 @@ fun SacredStepsApp(
                                 affirmations = uiState.affirmations,
                                 userProgress = uiState.userProgress,
                                 journaledDays = uiState.journaledDays,
+                                allJournalEntries = uiState.allJournalEntries,
                                 monthlyJournals = uiState.monthlyJournals,
                                 monthlyJournalResponses = uiState.monthlyJournalResponses,
                                 onSelectDay = { day ->
@@ -352,13 +395,26 @@ fun SacredStepsApp(
                             )
                         }
                         composable(SacredRoutes.SETTINGS) {
+                            val monthlyWrittenCount = remember(uiState.monthlyJournalResponses) {
+                                uiState.monthlyJournalResponses.values.count { it.isNotBlank() }
+                            }
                             SettingsScreen(
                                 userProgress = uiState.userProgress,
                                 journalEntryCount = uiState.allJournalEntries.size,
+                                monthlyWrittenCount = monthlyWrittenCount,
+                                isCloudSyncing = uiState.isCloudSyncing,
+                                cloudSyncError = uiState.cloudSyncError,
                                 onOpenUnlock = { viewModel.openUnlockDialog() },
                                 onUpdateNotifications = { enabled, hour, minute ->
                                     viewModel.updateNotificationSchedule(enabled, hour, minute)
                                 },
+                                onSendTestReminder = { viewModel.sendTestReminder() },
+                                onSaveTrustedContact = { name, phone ->
+                                    viewModel.saveTrustedContact(name, phone)
+                                },
+                                onBackupToCloud = { viewModel.backupSanctuaryToCloud() },
+                                onRestoreFromCloud = { viewModel.restoreSanctuaryFromCloud() },
+                                onShowMessage = { msg -> viewModel.showSnackbar(msg) },
                                 onSetDarkModeOverride = { override ->
                                     viewModel.setDarkModeOverride(override)
                                 },
@@ -413,6 +469,7 @@ fun SacredStepsApp(
                             onSkipBack15 = { podcastViewModel.skipBack15() },
                             onSkipForward15 = { podcastViewModel.skipForward15() },
                             onSetSpeed = { speed -> podcastViewModel.setPlaybackSpeed(speed) },
+                            onSetSleepTimer = { option -> podcastViewModel.setSleepTimer(option) },
                             onPreviousTurn = { podcastViewModel.playPreviousTurn() },
                             onNextTurn = { podcastViewModel.playNextTurn() },
                             onSelectTurn = { idx -> podcastViewModel.playTurn(idx) },
@@ -427,7 +484,25 @@ fun SacredStepsApp(
 
     if (uiState.showGroundingSheet) {
         GroundingSanctuarySheet(
+            trustedContactName = uiState.userProgress.trustedContactName,
+            trustedContactPhone = uiState.userProgress.trustedContactPhone,
+            onOpenGuide = { viewModel.openGuide() },
             onDismiss = { viewModel.dismissGrounding() }
+        )
+    }
+
+    if (uiState.showGuideSheet) {
+        GuideCompanionSheet(
+            uiState = guideUiState,
+            todayAffirmation = uiState.currentAffirmation,
+            onSelectTrigger = { trigger ->
+                guideViewModel.sendTrigger(trigger, uiState.currentAffirmation)
+            },
+            onSendMessage = { text ->
+                guideViewModel.sendUserMessage(text, uiState.currentAffirmation)
+            },
+            onClearConversation = { guideViewModel.clearConversation() },
+            onDismiss = { viewModel.dismissGuide() }
         )
     }
 

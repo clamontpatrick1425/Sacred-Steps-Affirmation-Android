@@ -15,6 +15,9 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.DatabaseProvider
+import com.example.util.SacredCalendar
+import kotlinx.coroutines.flow.first
 
 class DailyGraceWorker(
     appContext: Context,
@@ -34,6 +37,31 @@ class DailyGraceWorker(
             }
         }
 
+        val todayNumber = SacredCalendar.today().dayOfYear365
+        val todayAffirmation = runCatching {
+            val db = DatabaseProvider.getDatabase(applicationContext)
+            DatabaseProvider.ensureFullLibrarySeeded(db)
+            db.affirmationDao().observeAffirmationByDay(todayNumber).first()
+        }.getOrNull()
+
+        val title = if (todayAffirmation != null) {
+            "Day ${todayAffirmation.dayNumber}: ${todayAffirmation.title}"
+        } else {
+            applicationContext.getString(R.string.notification_title)
+        }
+
+        val shortBody = if (todayAffirmation != null) {
+            "“${todayAffirmation.affirmationText}”"
+        } else {
+            applicationContext.getString(R.string.notification_body)
+        }
+
+        val expandedBody = if (todayAffirmation != null) {
+            "${todayAffirmation.scripture}\n\n“${todayAffirmation.affirmationText}”"
+        } else {
+            applicationContext.getString(R.string.notification_body)
+        }
+
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -45,9 +73,10 @@ class DailyGraceWorker(
         )
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(applicationContext.getString(R.string.notification_title))
-            .setContentText(applicationContext.getString(R.string.notification_body))
+            .setSmallIcon(R.drawable.ic_notification_grace)
+            .setContentTitle(title)
+            .setContentText(shortBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedBody))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)

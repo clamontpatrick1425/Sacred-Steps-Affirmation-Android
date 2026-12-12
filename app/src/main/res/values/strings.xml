@@ -9,12 +9,12 @@
     <string name="nav_settings">Settings</string>
 
     <!-- Monthly Orientation & Daily Podcasts -->
-    <string name="podcast_hero_eyebrow">%1$d MONTHLY · %2$d DAILY · %3$d TRACKS</string>
-    <string name="podcast_hero_title">Audio Sanctuary in Grace</string>
-    <string name="podcast_hero_subtitle">Each episode is led by one dedicated mentor voice, rotating across five natural Murf studio presenters from podcast to podcast.</string>
-    <string name="podcast_roster_title">5 Murf Studio Presenters · 1 Host Per Episode</string>
     <string name="podcast_today_spotlight_label">TODAY\'S PODCAST · %1$s · HOST: %2$s</string>
     <string name="podcast_today_chip">Today</string>
+    <string name="podcast_listened_chip">Listened</string>
+    <string name="podcast_resume_label">RESUME LISTENING · CHAPTER %1$d</string>
+    <string name="podcast_resume_play_desc">Resume last played podcast episode</string>
+    <string name="podcast_sleep_timer_label">Sleep Timer</string>
     <string name="podcast_listen_now">Listen Now</string>
     <string name="podcast_monthly_orientation_badge">MONTHLY ORIENTATION · %1$s · %2$s (UNDER %3$d MIN)</string>
     <string name="podcast_month_daily_title">%1$s Daily Podcasts</string>
@@ -52,7 +52,17 @@
     <string name="podcast_monthly_roadmap_title">%1$s Transformation Roadmap</string>
     <string name="podcast_anchor_scripture_label">ANCHOR SCRIPTURE</string>
     <string name="podcast_murf_setup_title">Connect Murf.ai Voice Key</string>
-    <string name="podcast_murf_setup_body">Add MURF_API_KEY in the Secrets panel in AI Studio to stream the five Murf studio presenters across all 12 monthly orientation and 365 daily podcasts.</string>
+    <string name="podcast_murf_setup_body">Add MURF_API_KEY (or MURF_PROXY_URL for server-side synthesis) in the Secrets panel in AI Studio to stream the five Murf studio presenters across all 12 monthly orientation and 365 daily podcasts.</string>
+
+    <!-- The Guide Spiritual Companion -->
+    <string name="action_open_guide">Guide</string>
+    <string name="guide_title">The Guide</string>
+    <string name="guide_subtitle">Sacred S.T.E.P. Spiritual Companion</string>
+    <string name="guide_welcome_heading">A Path to Recovery, A Life in Grace.</string>
+    <string name="guide_welcome_body">Share what is weighing on your heart right now, or tap a struggle below. I will walk you through Scripture, Truth, Embrace, and one small Practice.</string>
+    <string name="guide_triggers_label">What are you carrying right now?</string>
+    <string name="guide_input_placeholder">Share honestly with The Guide…</string>
+    <string name="guide_disclaimer_footer">Spiritual encouragement only — not medical or clinical advice. In crisis, call or text 988.</string>
 
     <!-- Grounding / SOS -->
     <string name="action_ground_yourself">Breathe</string>
@@ -65,6 +75,8 @@
 
     <!-- Today Screen -->
     <string name="welcome_back_greeting">Welcome back. Today is a fresh step.</string>
+    <string name="today_listen_podcast_title">Listen to Day %1$d Podcast (3:30)</string>
+    <string name="today_listen_podcast_subtitle">Hear today\'s Sacred S.T.E.P. audio devotional</string>
     <string name="heart_checkin_prompt">How is your heart arriving today?</string>
     <string name="step_label_scripture">S · Scripture Anchor</string>
     <string name="step_label_truth">T · Truth That Frees</string>
@@ -90,6 +102,7 @@
     <!-- Journey Screen & 12 Monthly Transformation Journals -->
     <string name="journey_tab_calendar">365 Days</string>
     <string name="journey_tab_journals">12 Journals</string>
+    <string name="journey_search_placeholder">Search 365 steps, Scripture, or reflections…</string>
     <string name="days_walked_label">Days Walked in Grace</string>
     <string name="monthly_journals_intro_title">12 Monthly Transformation Journals</string>
     <string name="monthly_journals_intro_body">Each month pairs its theme with daily Scripture, Sacred S.T.E.P. guidance, reflection prompts, prayers, and your end-of-month declaration.</string>
@@ -103,8 +116,15 @@
     <string name="monthly_journal_support_crisis">Crisis support is always available: Call or text 988 (Suicide &amp; Crisis Lifeline) or SAMHSA National Helpline at 1-800-662-4357.</string>
 
     <!-- Settings Screen -->
+    <string name="settings_cloud_title">Private Cloud Backup &amp; Sync</string>
+    <string name="settings_cloud_subtitle">Keep your reflections, bookmarks, and journey safe across devices</string>
+    <string name="settings_cloud_signed_out_body">Optional. Sign in with Google to privately back up and restore your reflections and monthly journals.</string>
+    <string name="settings_cloud_sign_in_google">Sign in with Google</string>
     <string name="settings_notifications_title">Daily Grace Reminder</string>
     <string name="settings_notifications_subtitle">A gentle nudge when your next sacred step is ready</string>
+    <string name="settings_send_test_reminder">Send Test Reminder</string>
+    <string name="settings_trusted_contact_title">My Trusted Person / Sponsor</string>
+    <string name="settings_trusted_contact_subtitle">Stored privately on your device for 1-tap call or text inside Breathe</string>
     <string name="settings_export_title">Export Private Journal</string>
     <string name="settings_export_share">Share Journal Text</string>
     <string name="settings_export_save_file">Save Journal to File</string>

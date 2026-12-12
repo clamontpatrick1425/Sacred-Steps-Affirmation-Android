@@ -14,11 +14,26 @@ const convertKitFormId = defineSecret("CONVERTKIT_FORM_ID");
 const mailchimpApiKey = defineSecret("MAILCHIMP_API_KEY");
 const mailchimpServerPrefix = defineSecret("MAILCHIMP_SERVER_PREFIX");
 const mailchimpListId = defineSecret("MAILCHIMP_LIST_ID");
+const murfApiKey = defineSecret("MURF_API_KEY");
 
 interface SignupRequestBody {
   name?: string;
   email?: string;
   esp_provider?: string;
+}
+
+interface MurfProxyRequestBody {
+  text?: string;
+  voiceId?: string;
+  style?: string;
+  variation?: number;
+  rate?: number;
+  pitch?: number;
+  format?: string;
+  modelVersion?: string;
+  sampleRate?: number;
+  channelType?: string;
+  multiNativeLocale?: string;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -189,3 +204,75 @@ async function subscribeMailchimp(email: string, firstName: string): Promise<voi
     throw new Error(`Mailchimp error ${response.status}: ${body}`);
   }
 }
+
+/**
+ * Server-side Murf.ai TTS proxy so production builds keep MURF_API_KEY strictly off-device.
+ * Configure the deployed HTTPS URL as MURF_PROXY_URL in the Secrets panel.
+ */
+export const generatePodcastAudio = functions.onRequest(
+  {
+    region: "us-central1",
+    secrets: [murfApiKey],
+  },
+  async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+
+    if (req.method === "OPTIONS") {
+      res.status(204).send("");
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.status(405).json({ errorMessage: "Method not allowed" });
+      return;
+    }
+
+    const apiKey = murfApiKey.value() || process.env.MURF_API_KEY || "";
+    if (!apiKey) {
+      res.status(503).json({ errorMessage: "Server MURF_API_KEY secret is not configured." });
+      return;
+    }
+
+    const payload = (req.body ?? {}) as MurfProxyRequestBody;
+    const text = (payload.text ?? "").trim();
+    const voiceId = (payload.voiceId ?? "").trim();
+
+    if (!text || text.length > 5000 || !voiceId) {
+      res.status(400).json({ errorMessage: "Valid text (1-5000 chars) and voiceId are required." });
+      return;
+    }
+
+    try {
+      const upstream = await fetch("https://api.murf.ai/v1/speech/generate", {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "api-key": apiKey,
+        },
+        body: JSON.stringify({
+          text,
+          voiceId,
+          style: payload.style,
+          variation: payload.variation,
+          rate: payload.rate,
+          pitch: payload.pitch,
+          format: payload.format ?? "MP3",
+          modelVersion: payload.modelVersion,
+          sampleRate: payload.sampleRate,
+          channelType: payload.channelType,
+          multiNativeLocale: payload.multiNativeLocale,
+        }),
+      });
+
+      const responseText = await upstream.text();
+      res.status(upstream.status).type("application/json").send(responseText);
+    } catch (err) {
+      logger.error("Murf proxy request failed:", err);
+      res.status(502).json({ errorMessage: "Unable to reach Murf synthesis service." });
+    }
+  }
+);
+

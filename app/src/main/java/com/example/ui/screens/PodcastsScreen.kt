@@ -24,10 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,7 +43,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,15 +60,13 @@ import com.example.ui.theme.LocalSacredColors
 fun PodcastsScreen(
     uiState: PodcastUiState,
     onSelectMonth: (Int) -> Unit,
-    onOpenTrack: (PlayablePodcastTrack, Boolean) -> Unit
+    onOpenTrack: (PlayablePodcastTrack, Boolean) -> Unit,
+    onResumeLastTrack: () -> Unit
 ) {
     val sacredColors = LocalSacredColors.current
     val selectedMonthPlaylist = uiState.selectedMonthPlaylist
     val todayTrack = uiState.todayDailyTrack
-    val totalMonthly = uiState.manifestInfo?.totals?.totalMonthlyPodcasts ?: uiState.monthlyPlaylists.size
-    val totalDaily = uiState.manifestInfo?.totals?.totalDailyPodcasts
-        ?: uiState.monthlyPlaylists.sumOf { it.dailyPodcasts.size }
-    val totalTracks = uiState.manifestInfo?.totals?.totalAudioTracks ?: (totalMonthly + totalDaily)
+    val resumeTrack = uiState.resumeTrack
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -91,18 +88,21 @@ fun PodcastsScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                item(key = "podcast_hero") {
-                    PodcastHeroHeader(
-                        totalMonthly = totalMonthly,
-                        totalDaily = totalDaily,
-                        totalTracks = totalTracks
-                    )
+                if (resumeTrack != null) {
+                    item(key = "resume_listening_card") {
+                        ResumeListeningCard(
+                            track = resumeTrack,
+                            chapterNumber = uiState.lastPlayedTurnIndex + 1,
+                            onResume = onResumeLastTrack
+                        )
+                    }
                 }
 
                 if (todayTrack != null) {
                     item(key = "today_daily_spotlight") {
                         TodayDailySpotlightCard(
                             todayTrack = todayTrack,
+                            isListened = todayTrack.trackId in uiState.listenedTrackIds,
                             onListenNow = { onOpenTrack(todayTrack, true) },
                             onOpenTrack = { onOpenTrack(todayTrack, false) }
                         )
@@ -151,6 +151,7 @@ fun PodcastsScreen(
                         val orientationTrack = PlayablePodcastTrack.MonthlyOrientation(selectedMonthPlaylist)
                         MonthlyOrientationFeatureCard(
                             playlist = selectedMonthPlaylist,
+                            isListened = orientationTrack.trackId in uiState.listenedTrackIds,
                             onOpen = { onOpenTrack(orientationTrack, false) },
                             onPlay = { onOpenTrack(orientationTrack, true) }
                         )
@@ -193,6 +194,7 @@ fun PodcastsScreen(
                             monthShortName = selectedMonthPlaylist.monthName.take(3).uppercase(),
                             daily = daily,
                             isToday = daily.dayOfYear == uiState.todayDayOfYear,
+                            isListened = daily.trackId in uiState.listenedTrackIds,
                             onOpen = { onOpenTrack(dailyTrack, false) },
                             onPlay = { onOpenTrack(dailyTrack, true) }
                         )
@@ -208,102 +210,85 @@ fun PodcastsScreen(
 }
 
 @Composable
-private fun PodcastHeroHeader(
-    totalMonthly: Int,
-    totalDaily: Int,
-    totalTracks: Int
+private fun ResumeListeningCard(
+    track: PlayablePodcastTrack,
+    chapterNumber: Int,
+    onResume: () -> Unit
 ) {
     val sacredColors = LocalSacredColors.current
-    val presenterNames = PodcastHost.entries.joinToString(" · ") { it.displayName }
+    val presenter = PodcastHost.presenterForTrack(track)
 
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.primary,
+        shape = MaterialTheme.shapes.large,
+        color = sacredColors.warmCard,
+        border = BorderStroke(1.dp, sacredColors.hairline),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("podcast_hero_header")
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onResume)
+            .testTag("podcast_resume_card")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.primaryContainer
-                        )
-                    )
-                )
-                .padding(22.dp)
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            Surface(
+                shape = CircleShape,
+                color = sacredColors.sageContainer,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Podcasts,
+                        imageVector = Icons.Rounded.History,
                         contentDescription = null,
-                        tint = sacredColors.dawnGold,
+                        tint = sacredColors.sage,
                         modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.podcast_hero_eyebrow,
-                            totalMonthly,
-                            totalDaily,
-                            totalTracks
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = sacredColors.dawnGold
-                    )
                 }
+            }
 
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
-                    text = stringResource(R.string.podcast_hero_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onPrimary
+                    text = stringResource(R.string.podcast_resume_label, chapterNumber),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = sacredColors.sage,
+                    fontWeight = FontWeight.SemiBold
                 )
-
                 Text(
-                    text = stringResource(R.string.podcast_hero_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = "${presenter.displayName} · ${track.durationFormatted}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = sacredColors.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, sacredColors.dawnGold.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("podcast_catalog_presenter_roster")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = null,
-                            tint = sacredColors.dawnGold,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.podcast_roster_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = presenterNames,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f)
-                            )
-                        }
-                    }
+            Surface(
+                onClick = onResume,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("podcast_resume_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.podcast_resume_play_desc),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
         }
@@ -313,6 +298,7 @@ private fun PodcastHeroHeader(
 @Composable
 private fun TodayDailySpotlightCard(
     todayTrack: PlayablePodcastTrack.DailyEpisode,
+    isListened: Boolean,
     onListenNow: () -> Unit,
     onOpenTrack: () -> Unit
 ) {
@@ -408,6 +394,9 @@ private fun TodayDailySpotlightCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(text = stringResource(R.string.podcast_listen_now))
                 }
+                if (isListened) {
+                    ListenedBadgePill()
+                }
             }
         }
     }
@@ -416,6 +405,7 @@ private fun TodayDailySpotlightCard(
 @Composable
 private fun MonthlyOrientationFeatureCard(
     playlist: MonthlyAudioPlaylist,
+    isListened: Boolean,
     onOpen: () -> Unit,
     onPlay: () -> Unit
 ) {
@@ -493,8 +483,12 @@ private fun MonthlyOrientationFeatureCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = sacredColors.subtleText,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isListened) {
+                        ListenedBadgePill()
+                    }
                 }
             }
 
@@ -527,6 +521,7 @@ private fun DailyPodcastTrackCard(
     monthShortName: String,
     daily: DailyPodcastTrack,
     isToday: Boolean,
+    isListened: Boolean,
     onOpen: () -> Unit,
     onPlay: () -> Unit
 ) {
@@ -598,6 +593,9 @@ private fun DailyPodcastTrackCard(
                             )
                         }
                     }
+                    if (isListened) {
+                        ListenedBadgePill()
+                    }
                     Text(
                         text = "${presenter.displayName} · ${daily.weekTitle}",
                         style = MaterialTheme.typography.labelSmall,
@@ -668,6 +666,34 @@ private fun DailyPodcastTrackCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ListenedBadgePill() {
+    val sacredColors = LocalSacredColors.current
+    Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = sacredColors.sageContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = sacredColors.sage,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = stringResource(R.string.podcast_listened_chip),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

@@ -3,16 +3,22 @@ package com.example.podcast
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.data.local.UserPreferencesRepository
 import com.example.util.SacredCalendar
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +32,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+
+enum class PodcastSleepTimerOption(val label: String, val durationSeconds: Int?) {
+    OFF("Off", null),
+    TEN_MINUTES("10m", 10 * 60),
+    FIFTEEN_MINUTES("15m", 15 * 60),
+    END_OF_EPISODE("End of Ep", null)
+}
 
 data class PodcastUiState(
     val isLoadingCatalog: Boolean = true,
@@ -47,6 +60,11 @@ data class PodcastUiState(
     val prepareProgress: Float = 0f,
     val turnProgressFraction: Float = 0f,
     val isMurfConfigured: Boolean = false,
+    val listenedTrackIds: Set<String> = emptySet(),
+    val lastPlayedTrackId: String = "",
+    val lastPlayedTurnIndex: Int = 0,
+    val sleepTimerOption: PodcastSleepTimerOption = PodcastSleepTimerOption.OFF,
+    val sleepTimerRemainingSec: Int = 0,
     val errorMessage: String? = null,
     val statusBanner: String? = null
 ) {
@@ -67,6 +85,21 @@ data class PodcastUiState(
             return PlayablePodcastTrack.DailyEpisode(playlist = firstMonth, daily = firstDay)
         }
 
+    val resumeTrack: PlayablePodcastTrack?
+        get() {
+            if (lastPlayedTrackId.isBlank() || lastPlayedTrackId in listenedTrackIds) return null
+            for (playlist in monthlyPlaylists) {
+                if (playlist.monthlyOrientationPodcast.trackId == lastPlayedTrackId) {
+                    return PlayablePodcastTrack.MonthlyOrientation(playlist)
+                }
+                val dailyMatch = playlist.dailyPodcasts.firstOrNull { it.trackId == lastPlayedTrackId }
+                if (dailyMatch != null) {
+                    return PlayablePodcastTrack.DailyEpisode(playlist = playlist, daily = dailyMatch)
+                }
+            }
+            return null
+        }
+
     val activeTurn: PodcastDialogueTurn?
         get() = dialogueTurns.getOrNull(activeTurnIndex)
 }
@@ -74,7 +107,8 @@ data class PodcastUiState(
 class PodcastViewModel(
     private val appContext: Context,
     private val podcastRepository: PodcastRepository,
-    private val murfAudioRepository: MurfAudioRepository
+    private val murfAudioRepository: MurfAudioRepository,
+    private val preferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -85,23 +119,29 @@ class PodcastViewModel(
     val uiState: StateFlow<PodcastUiState> = _uiState.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var controllerDeferred = CompletableDeferred<MediaController>()
+    private var controllerDeferred = CompletableDeferred<MediaController?>()
     private var activeMediaController: MediaController? = null
+    private var fallbackExoPlayer: ExoPlayer? = null
     private var playingBundledFullAudio: Boolean = false
     private var activePlaySessionId: Long = 0L
+
+    private val currentPlayer: Player?
+        get() = activeMediaController ?: fallbackExoPlayer
 
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
     private var progressJob: Job? = null
     private var prepareAllJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val current = _uiState.value
             if (current.selectedTrack == null) return
+            val player = currentPlayer
             if (isPlaying) {
-                val dur = activeMediaController?.duration?.coerceAtLeast(0L) ?: current.durationMs
-                val pos = activeMediaController?.currentPosition?.coerceAtLeast(0L) ?: current.currentPositionMs
+                val dur = player?.duration?.coerceAtLeast(0L) ?: current.durationMs
+                val pos = player?.currentPosition?.coerceAtLeast(0L) ?: current.currentPositionMs
                 _uiState.update {
                     it.copy(
                         playbackStatus = PodcastPlaybackStatus.PLAYING,
@@ -113,7 +153,7 @@ class PodcastViewModel(
                 }
                 startProgressTicker()
             } else if (current.playbackStatus == PodcastPlaybackStatus.PLAYING) {
-                val state = activeMediaController?.playbackState
+                val state = player?.playbackState
                 if (state != Player.STATE_ENDED && state != Player.STATE_IDLE) {
                     progressJob?.cancel()
                     _uiState.update { it.copy(playbackStatus = PodcastPlaybackStatus.PAUSED) }
@@ -122,9 +162,9 @@ class PodcastViewModel(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            val controller = activeMediaController ?: return
-            val dur = controller.duration.coerceAtLeast(0L)
-            val pos = controller.currentPosition.coerceAtLeast(0L)
+            val player = currentPlayer ?: return
+            val dur = player.duration.coerceAtLeast(0L)
+            val pos = player.currentPosition.coerceAtLeast(0L)
 
             when (playbackState) {
                 Player.STATE_READY -> {
@@ -158,6 +198,21 @@ class PodcastViewModel(
     init {
         initMediaController()
         loadAudioManifest()
+        observeListeningPreferences()
+    }
+
+    private fun observeListeningPreferences() {
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow.collect { prefs ->
+                _uiState.update {
+                    it.copy(
+                        listenedTrackIds = prefs.listenedPodcastIds,
+                        lastPlayedTrackId = prefs.lastPodcastTrackId,
+                        lastPlayedTurnIndex = prefs.lastPodcastTurnIndex
+                    )
+                }
+            }
+        }
     }
 
     private fun initMediaController() {
@@ -171,6 +226,11 @@ class PodcastViewModel(
             {
                 runCatching { future.get() }
                     .onSuccess { controller ->
+                        fallbackExoPlayer?.let { local ->
+                            local.removeListener(playerListener)
+                            local.release()
+                            fallbackExoPlayer = null
+                        }
                         activeMediaController = controller
                         controller.addListener(playerListener)
                         controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
@@ -178,16 +238,42 @@ class PodcastViewModel(
                             controllerDeferred.complete(controller)
                         }
                     }
+                    .onFailure {
+                        if (!controllerDeferred.isCompleted) {
+                            controllerDeferred.complete(null)
+                        }
+                    }
             },
             ContextCompat.getMainExecutor(appContext)
         )
     }
 
-    private suspend fun awaitMediaController(): MediaController? {
+    @OptIn(UnstableApi::class)
+    private fun getOrCreateFallbackPlayer(): Player {
+        fallbackExoPlayer?.let { return it }
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+        return ExoPlayer.Builder(appContext)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(15_000L)
+            .setSeekForwardIncrementMs(15_000L)
+            .build()
+            .also { player ->
+                player.addListener(playerListener)
+                player.setPlaybackSpeed(_uiState.value.playbackSpeed)
+                fallbackExoPlayer = player
+            }
+    }
+
+    private suspend fun awaitActivePlayer(): Player {
         activeMediaController?.let { return it }
-        return withTimeoutOrNull(4_000L) {
+        val boundController = withTimeoutOrNull(3_500L) {
             controllerDeferred.await()
         }
+        return boundController ?: getOrCreateFallbackPlayer()
     }
 
     private fun loadAudioManifest() {
@@ -223,7 +309,42 @@ class PodcastViewModel(
         _uiState.update { it.copy(selectedMonthNumber = monthNumber.coerceIn(1, 12)) }
     }
 
-    fun openTrack(track: PlayablePodcastTrack, autoPlay: Boolean = false) {
+    /**
+     * Launches the exact matching Daily Podcast for any day number (1..365),
+     * bridging the Today devotional screen directly to its audio counterpart.
+     */
+    fun openDailyEpisodeByDayOfYear(dayNumber: Int, autoPlay: Boolean = true) {
+        val clamped = dayNumber.coerceIn(1, 365)
+        val playlists = _uiState.value.monthlyPlaylists
+        for (playlist in playlists) {
+            val dailyMatch = playlist.dailyPodcasts.firstOrNull { it.dayOfYear == clamped }
+            if (dailyMatch != null) {
+                _uiState.update { it.copy(selectedMonthNumber = playlist.monthNumber) }
+                openTrack(
+                    track = PlayablePodcastTrack.DailyEpisode(playlist = playlist, daily = dailyMatch),
+                    autoPlay = autoPlay
+                )
+                return
+            }
+        }
+    }
+
+    /**
+     * Resumes the listener's most recently played unfinished episode at the exact chapter
+     * they left off.
+     */
+    fun resumeLastPlayedEpisode() {
+        val state = _uiState.value
+        val track = state.resumeTrack ?: return
+        val resumeTurn = state.lastPlayedTurnIndex
+        openTrack(track = track, autoPlay = true, startTurnIndex = resumeTurn)
+    }
+
+    fun openTrack(
+        track: PlayablePodcastTrack,
+        autoPlay: Boolean = false,
+        startTurnIndex: Int = 0
+    ) {
         val current = _uiState.value
         if (current.selectedTrack?.trackId == track.trackId && current.dialogueTurns.isNotEmpty()) {
             _uiState.update { it.copy(isFullPlayerExpanded = true) }
@@ -238,10 +359,10 @@ class PodcastViewModel(
         stopPlaybackInternal()
         prepareAllJob?.cancel()
 
-        // Automatically select this episode's dedicated presenter from the 5-voice rotation
         val assignedPresenter = PodcastHost.presenterForTrack(track)
         val turns = PodcastScriptBuilder.buildDialogueTurns(track, assignedPresenter)
         val cached = murfAudioRepository.getCachedTurnIndices(track.trackId, turns)
+        val safeStartTurn = startTurnIndex.coerceIn(0, (turns.size - 1).coerceAtLeast(0))
 
         _uiState.update {
             it.copy(
@@ -249,7 +370,7 @@ class PodcastViewModel(
                 isFullPlayerExpanded = true,
                 activePresenter = assignedPresenter,
                 dialogueTurns = turns,
-                activeTurnIndex = 0,
+                activeTurnIndex = safeStartTurn,
                 playbackStatus = PodcastPlaybackStatus.IDLE,
                 currentPositionMs = 0L,
                 durationMs = 0L,
@@ -258,19 +379,19 @@ class PodcastViewModel(
                 prepareProgress = 0f,
                 turnProgressFraction = 0f,
                 errorMessage = null,
-                statusBanner = null
+                statusBanner = if (safeStartTurn > 0) {
+                    "Resuming at Chapter ${safeStartTurn + 1}."
+                } else {
+                    null
+                }
             )
         }
 
         if (autoPlay) {
-            playTurn(0)
+            playTurn(safeStartTurn)
         }
     }
 
-    /**
-     * Minimizes the full player sheet into the persistent MiniPlayerBar while audio continues
-     * playing cleanly in the background via PodcastPlaybackService.
-     */
     fun minimizePlayer() {
         _uiState.update { it.copy(isFullPlayerExpanded = false) }
     }
@@ -281,12 +402,10 @@ class PodcastViewModel(
         }
     }
 
-    /**
-     * Stops playback completely and dismisses both the full player and the MiniPlayerBar.
-     */
     fun dismissPlayer() {
         stopPlaybackInternal()
         prepareAllJob?.cancel()
+        cancelSleepTimer()
         _uiState.update {
             it.copy(
                 selectedTrack = null,
@@ -305,10 +424,60 @@ class PodcastViewModel(
         }
     }
 
-    /**
-     * Lets the listener cycle the single presenter on the current episode across the
-     * top 5 Murf studio voices (Natalie -> Terrell -> Julia -> Miles -> Amara).
-     */
+    fun setSleepTimer(option: PodcastSleepTimerOption) {
+        sleepTimerJob?.cancel()
+        val seconds = option.durationSeconds
+        _uiState.update {
+            it.copy(
+                sleepTimerOption = option,
+                sleepTimerRemainingSec = seconds ?: 0,
+                statusBanner = when (option) {
+                    PodcastSleepTimerOption.OFF -> "Sleep timer turned off."
+                    PodcastSleepTimerOption.END_OF_EPISODE -> "Sleep timer set for end of episode."
+                    else -> "Sleep timer set for ${option.label}."
+                }
+            )
+        }
+
+        if (seconds != null && seconds > 0) {
+            sleepTimerJob = viewModelScope.launch {
+                var remaining = seconds
+                while (remaining > 0 && isActive) {
+                    delay(1_000L)
+                    remaining--
+                    _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
+                }
+                if (isActive) {
+                    currentPlayer?.pause()
+                    progressJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            playbackStatus = if (it.playbackStatus == PodcastPlaybackStatus.PLAYING) {
+                                PodcastPlaybackStatus.PAUSED
+                            } else {
+                                it.playbackStatus
+                            },
+                            sleepTimerOption = PodcastSleepTimerOption.OFF,
+                            sleepTimerRemainingSec = 0,
+                            statusBanner = "Sleep timer finished. Rest in peace tonight."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _uiState.update {
+            it.copy(
+                sleepTimerOption = PodcastSleepTimerOption.OFF,
+                sleepTimerRemainingSec = 0
+            )
+        }
+    }
+
     fun cyclePresenterForCurrentTrack() {
         val nextPresenter = _uiState.value.activePresenter.next()
         val track = _uiState.value.selectedTrack ?: return
@@ -342,17 +511,17 @@ class PodcastViewModel(
 
     fun togglePlayPause() {
         val state = _uiState.value
-        val controller = activeMediaController
+        val player = currentPlayer
         when (state.playbackStatus) {
             PodcastPlaybackStatus.PLAYING -> {
-                controller?.pause()
+                player?.pause()
                 progressJob?.cancel()
                 _uiState.update { it.copy(playbackStatus = PodcastPlaybackStatus.PAUSED) }
             }
             PodcastPlaybackStatus.PAUSED -> {
-                if (controller != null && controller.mediaItemCount > 0) {
-                    controller.setPlaybackSpeed(state.playbackSpeed)
-                    controller.play()
+                if (player != null && player.mediaItemCount > 0) {
+                    player.setPlaybackSpeed(state.playbackSpeed)
+                    player.play()
                     _uiState.update { it.copy(playbackStatus = PodcastPlaybackStatus.PLAYING) }
                     startProgressTicker()
                 } else {
@@ -371,10 +540,10 @@ class PodcastViewModel(
     }
 
     fun seekTo(positionMs: Long) {
-        val controller = activeMediaController ?: return
-        val dur = controller.duration.coerceAtLeast(_uiState.value.durationMs).coerceAtLeast(1L)
+        val player = currentPlayer ?: return
+        val dur = player.duration.coerceAtLeast(_uiState.value.durationMs).coerceAtLeast(1L)
         val target = positionMs.coerceIn(0L, dur)
-        controller.seekTo(target)
+        player.seekTo(target)
         _uiState.update {
             it.copy(
                 currentPositionMs = target,
@@ -384,20 +553,20 @@ class PodcastViewModel(
     }
 
     fun skipForward15() {
-        val controller = activeMediaController ?: return
-        controller.seekForward()
-        syncPositionFromController(controller)
+        val player = currentPlayer ?: return
+        player.seekForward()
+        syncPositionFromPlayer(player)
     }
 
     fun skipBack15() {
-        val controller = activeMediaController ?: return
-        controller.seekBack()
-        syncPositionFromController(controller)
+        val player = currentPlayer ?: return
+        player.seekBack()
+        syncPositionFromPlayer(player)
     }
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
-        activeMediaController?.setPlaybackSpeed(clamped)
+        currentPlayer?.setPlaybackSpeed(clamped)
         _uiState.update { it.copy(playbackSpeed = clamped) }
     }
 
@@ -407,7 +576,13 @@ class PodcastViewModel(
         if (nextIndex < state.dialogueTurns.size) {
             playTurn(nextIndex)
         } else {
+            val track = state.selectedTrack
             stopPlaybackInternal()
+            if (track != null) {
+                viewModelScope.launch {
+                    preferencesRepository.markPodcastListened(track.trackId)
+                }
+            }
             _uiState.update {
                 it.copy(
                     playbackStatus = PodcastPlaybackStatus.IDLE,
@@ -431,6 +606,10 @@ class PodcastViewModel(
         stopPlaybackInternal()
         val sessionId = ++activePlaySessionId
         playingBundledFullAudio = false
+
+        viewModelScope.launch {
+            preferencesRepository.saveLastPodcastPlayback(track.trackId, turnIndex)
+        }
 
         _uiState.update {
             it.copy(
@@ -479,7 +658,6 @@ class PodcastViewModel(
                     it.copy(cachedTurnIndices = it.cachedTurnIndices + turn.index)
                 }
 
-                // Prefetch the next chapter in the background for seamless transitions
                 prefetchNextTurn(track.trackId, state.dialogueTurns, turnIndex + 1)
 
                 startMedia3Playback(
@@ -505,18 +683,8 @@ class PodcastViewModel(
         turn: PodcastDialogueTurn,
         sessionId: Long
     ) {
-        val controller = awaitMediaController()
+        val player = awaitActivePlayer()
         if (sessionId != activePlaySessionId) return
-
-        if (controller == null) {
-            _uiState.update {
-                it.copy(
-                    playbackStatus = PodcastPlaybackStatus.ERROR,
-                    errorMessage = "Audio playback service is still starting. Tap Play to try again."
-                )
-            }
-            return
-        }
 
         val mediaItem = MediaItem.Builder()
             .setMediaId("${track.trackId}_ch_${turn.index}")
@@ -531,10 +699,10 @@ class PodcastViewModel(
             )
             .build()
 
-        controller.setMediaItem(mediaItem)
-        controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
-        controller.prepare()
-        controller.play()
+        player.setMediaItem(mediaItem)
+        player.setPlaybackSpeed(_uiState.value.playbackSpeed)
+        player.prepare()
+        player.play()
     }
 
     private fun handleSegmentCompleted() {
@@ -545,7 +713,6 @@ class PodcastViewModel(
         if (!playingBundledFullAudio && nextIdx < latest.dialogueTurns.size) {
             val sessionId = activePlaySessionId
             playbackJob = viewModelScope.launch {
-                // Smooth natural pause between chapters by the same solo presenter
                 delay(250L)
                 if (sessionId == activePlaySessionId &&
                     _uiState.value.selectedTrack?.trackId == track.trackId
@@ -554,21 +721,28 @@ class PodcastViewModel(
                 }
             }
         } else {
+            val wasEndOfEpTimer = latest.sleepTimerOption == PodcastSleepTimerOption.END_OF_EPISODE
+            if (wasEndOfEpTimer) {
+                cancelSleepTimer()
+            }
+            viewModelScope.launch {
+                preferencesRepository.markPodcastListened(track.trackId)
+            }
             _uiState.update {
                 it.copy(
                     playbackStatus = PodcastPlaybackStatus.IDLE,
                     currentPositionMs = it.durationMs,
                     turnProgressFraction = 1f,
-                    statusBanner = "${track.title} complete. Take the next step."
+                    statusBanner = if (wasEndOfEpTimer) {
+                        "${track.title} complete. Sleep timer finished — rest in peace."
+                    } else {
+                        "${track.title} complete. Take the next step."
+                    }
                 )
             }
         }
     }
 
-    /**
-     * Synthesizes and caches every chapter of the currently selected track via Murf.ai
-     * so the full monthly orientation or daily episode plays seamlessly offline.
-     */
     fun prepareFullTrackOffline() {
         val state = _uiState.value
         val track = state.selectedTrack ?: return
@@ -641,9 +815,9 @@ class PodcastViewModel(
         }
     }
 
-    private fun syncPositionFromController(controller: MediaController) {
-        val dur = controller.duration.coerceAtLeast(0L)
-        val pos = controller.currentPosition.coerceAtLeast(0L)
+    private fun syncPositionFromPlayer(player: Player) {
+        val dur = player.duration.coerceAtLeast(0L)
+        val pos = player.currentPosition.coerceAtLeast(0L)
         _uiState.update {
             it.copy(
                 currentPositionMs = pos,
@@ -657,11 +831,11 @@ class PodcastViewModel(
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             while (isActive) {
-                val controller = activeMediaController
-                if (controller == null || !controller.isPlaying) {
+                val player = currentPlayer
+                if (player == null || !player.isPlaying) {
                     break
                 }
-                syncPositionFromController(controller)
+                syncPositionFromPlayer(player)
                 delay(250L)
             }
         }
@@ -672,10 +846,10 @@ class PodcastViewModel(
         playbackJob?.cancel()
         prefetchJob?.cancel()
         progressJob?.cancel()
-        activeMediaController?.let { controller ->
+        currentPlayer?.let { player ->
             runCatching {
-                controller.stop()
-                controller.clearMediaItems()
+                player.stop()
+                player.clearMediaItems()
             }
         }
     }
@@ -684,24 +858,32 @@ class PodcastViewModel(
         super.onCleared()
         stopPlaybackInternal()
         prepareAllJob?.cancel()
+        sleepTimerJob?.cancel()
         activeMediaController?.removeListener(playerListener)
         activeMediaController = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        fallbackExoPlayer?.let { local ->
+            local.removeListener(playerListener)
+            local.release()
+        }
+        fallbackExoPlayer = null
     }
 
     companion object {
         fun provideFactory(
             appContext: Context,
             podcastRepository: PodcastRepository,
-            murfAudioRepository: MurfAudioRepository
+            murfAudioRepository: MurfAudioRepository,
+            preferencesRepository: UserPreferencesRepository
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return PodcastViewModel(
                     appContext = appContext.applicationContext,
                     podcastRepository = podcastRepository,
-                    murfAudioRepository = murfAudioRepository
+                    murfAudioRepository = murfAudioRepository,
+                    preferencesRepository = preferencesRepository
                 ) as T
             }
         }

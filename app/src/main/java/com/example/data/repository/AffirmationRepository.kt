@@ -39,7 +39,11 @@ class AffirmationRepository(
             reminderMinute = prefs.reminderMinute,
             darkModeOverride = prefs.darkModeOverride,
             lastHeartMood = prefs.lastHeartMood,
-            isReturningAfterGap = prefs.isReturningAfterGap
+            isReturningAfterGap = prefs.isReturningAfterGap,
+            bookmarkedDays = prefs.bookmarkedDays,
+            trustedContactName = prefs.trustedContactName,
+            trustedContactPhone = prefs.trustedContactPhone,
+            lastCloudSyncAtMillis = prefs.lastCloudSyncAtMillis
         )
     }
 
@@ -72,6 +76,45 @@ class AffirmationRepository(
 
     suspend fun toggleDayCompleted(dayNumber: Int, completed: Boolean) {
         affirmationDao.setDayCompleted(dayNumber, completed)
+    }
+
+    suspend fun toggleBookmark(dayNumber: Int): Boolean {
+        return preferencesRepository.toggleBookmark(dayNumber)
+    }
+
+    suspend fun saveTrustedContact(name: String, phone: String) {
+        preferencesRepository.setTrustedContact(name, phone)
+    }
+
+    suspend fun setLastCloudSyncAt(timestampMillis: Long) {
+        preferencesRepository.setLastCloudSyncAt(timestampMillis)
+    }
+
+    suspend fun getWalkedDaysSnapshot(): Set<Int> {
+        return affirmationDao.observeAllAffirmations().first()
+            .filter { it.isCompleted }
+            .map { it.dayNumber }
+            .toSet()
+    }
+
+    suspend fun getListenedPodcastIdsSnapshot(): Set<String> {
+        return preferencesRepository.preferencesFlow.first().listenedPodcastIds
+    }
+
+    suspend fun mergeCloudProgress(
+        walkedDays: Set<Int>,
+        bookmarkedDays: Set<Int>,
+        listenedPodcastIds: Set<String>,
+        lastHeartMood: String
+    ) {
+        walkedDays.filter { it in 1..365 }.forEach { day ->
+            affirmationDao.setDayCompleted(day, true)
+        }
+        preferencesRepository.mergeBookmarkedDays(bookmarkedDays)
+        preferencesRepository.mergeListenedPodcastIds(listenedPodcastIds)
+        if (lastHeartMood.isNotBlank()) {
+            preferencesRepository.setHeartMood(lastHeartMood)
+        }
     }
 
     suspend fun unlockFullJourney(

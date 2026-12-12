@@ -1,0 +1,160 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Entity Validation Blueprints (called on BOTH create and update)
+    function isValidUserBackupProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId.size() <= 128 &&
+             data.walkedDays is list &&
+             data.walkedDays.size() <= 365 &&
+             (data.walkedDays.size() == 0 || data.walkedDays[0] is int) &&
+             data.bookmarkedDays is list &&
+             data.bookmarkedDays.size() <= 365 &&
+             (data.bookmarkedDays.size() == 0 || data.bookmarkedDays[0] is int) &&
+             data.listenedPodcastIds is list &&
+             data.listenedPodcastIds.size() <= 400 &&
+             (data.listenedPodcastIds.size() == 0 || data.listenedPodcastIds[0] is string) &&
+             (!('lastHeartMood' in data) || (data.lastHeartMood is string && data.lastHeartMood.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyReflection(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId.size() <= 128 &&
+             data.dayNumber is int &&
+             data.dayNumber >= 1 &&
+             data.dayNumber <= 365 &&
+             data.entryText is string &&
+             data.entryText.size() >= 1 &&
+             data.entryText.size() <= 10000 &&
+             data.heartMood is string &&
+             data.heartMood.size() <= 40 &&
+             data.entryTimestampMs is int &&
+             data.entryTimestampMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMonthlyJournalResponse(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId.size() <= 128 &&
+             data.monthNumber is int &&
+             data.monthNumber >= 1 &&
+             data.monthNumber <= 12 &&
+             data.entryKey is string &&
+             data.entryKey.size() >= 1 &&
+             data.entryKey.size() <= 120 &&
+             data.content is string &&
+             data.content.size() <= 10000 &&
+             data.entryUpdatedAtMs is int &&
+             data.entryUpdatedAtMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User Backup Profile Document
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'walkedDays', 'bookmarkedDays', 'listenedPodcastIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'walkedDays', 'bookmarkedDays', 'listenedPodcastIds', 'lastHeartMood', 'createdAt', 'updatedAt']) &&
+                       isValidUserBackupProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserBackupProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['walkedDays', 'bookmarkedDays', 'listenedPodcastIds', 'lastHeartMood', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Private Daily Reflections Subcollection
+      match /dailyReflections/{reflectionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(reflectionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(reflectionId) &&
+                         incoming().keys().hasAll(['userId', 'dayNumber', 'entryText', 'heartMood', 'entryTimestampMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dayNumber', 'entryText', 'heartMood', 'entryTimestampMs', 'createdAt', 'updatedAt']) &&
+                         isValidDailyReflection(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(reflectionId) &&
+                         isValidDailyReflection(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dayNumber == existing().dayNumber &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['entryText', 'heartMood', 'entryTimestampMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(reflectionId);
+      }
+
+      // 3. Private Monthly Transformation Journal Responses Subcollection
+      match /monthlyJournals/{journalDocId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(journalDocId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(journalDocId) &&
+                         incoming().keys().hasAll(['userId', 'monthNumber', 'entryKey', 'content', 'entryUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'monthNumber', 'entryKey', 'content', 'entryUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidMonthlyJournalResponse(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(journalDocId) &&
+                         isValidMonthlyJournalResponse(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().monthNumber == existing().monthNumber &&
+                         incoming().entryKey == existing().entryKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['content', 'entryUpdatedAtMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(journalDocId);
+      }
+    }
+  }
+}

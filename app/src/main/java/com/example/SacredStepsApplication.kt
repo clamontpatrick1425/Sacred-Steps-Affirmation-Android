@@ -7,6 +7,8 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.remote.EspWebhookClient
 import com.example.data.repository.AffirmationRepository
 import com.example.data.repository.JournalRepository
+import com.example.firebase.CloudSyncRepository
+import com.example.guide.GuideAiRepository
 import com.example.journal.MonthlyJournalRepository
 import com.example.notifications.NotificationScheduler
 import com.example.podcast.MurfAudioRepository
@@ -17,7 +19,7 @@ class AppContainer(application: Application) {
         DatabaseProvider.getDatabase(application)
     }
 
-    private val preferencesRepository: UserPreferencesRepository by lazy {
+    val preferencesRepository: UserPreferencesRepository by lazy {
         UserPreferencesRepository(application)
     }
 
@@ -56,6 +58,14 @@ class AppContainer(application: Application) {
 
     val murfAudioRepository: MurfAudioRepository by lazy {
         MurfAudioRepository(application)
+    }
+
+    val guideAiRepository: GuideAiRepository by lazy {
+        GuideAiRepository()
+    }
+
+    val cloudSyncRepository: CloudSyncRepository by lazy {
+        CloudSyncRepository(application)
     }
 }
 

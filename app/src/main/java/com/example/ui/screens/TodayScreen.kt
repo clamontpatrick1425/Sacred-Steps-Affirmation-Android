@@ -30,15 +30,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -51,6 +57,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +102,10 @@ fun TodayScreen(
     onSelectDay: (Int) -> Unit,
     onSelectHeartMood: (HeartMood) -> Unit,
     onToggleWalked: () -> Unit,
+    onToggleBookmark: (Int) -> Unit,
+    onListenToDayPodcast: (Int) -> Unit,
     onSaveJournal: (Int, String) -> Unit,
+    onUpdateJournal: (JournalEntry, String) -> Unit,
     onDeleteJournal: (Int) -> Unit,
     onSubmitUnlock: (email: String, firstName: String, espProvider: String) -> Unit,
     onOpenUnlock: () -> Unit,
@@ -104,6 +114,9 @@ fun TodayScreen(
     val context = LocalContext.current
     val sacredColors = LocalSacredColors.current
     var journalDraft by rememberSaveable(affirmation?.dayNumber) { mutableStateOf("") }
+    var editingEntry by remember { mutableStateOf<JournalEntry?>(null) }
+    var editDraft by remember { mutableStateOf("") }
+    var deletingEntry by remember { mutableStateOf<JournalEntry?>(null) }
     val dateFormatter = remember { SimpleDateFormat("MMM d · h:mm a", Locale.getDefault()) }
 
     if (affirmation == null) {
@@ -121,6 +134,7 @@ fun TodayScreen(
     }
 
     val selectedMood = HeartMood.entries.find { it.label == userProgress.lastHeartMood }
+    val isBookmarked = affirmation.dayNumber in userProgress.bookmarkedDays
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -280,45 +294,137 @@ fun TodayScreen(
                             Text(
                                 text = "The Sacred S.T.E.P. Method",
                                 style = AccentScriptStyle,
-                                color = sacredColors.sage
+                                color = sacredColors.sage,
+                                modifier = Modifier.weight(1f)
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    val shareBody = buildString {
-                                        appendLine("Sacred Steps to Redemption · Day ${affirmation.dayNumber} of 365")
-                                        appendLine(affirmation.title)
-                                        appendLine()
-                                        appendLine(affirmation.scripture)
-                                        appendLine()
-                                        appendLine("“${affirmation.affirmationText}”")
-                                    }
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Day ${affirmation.dayNumber}: ${affirmation.title}")
-                                        putExtra(Intent.EXTRA_TEXT, shareBody)
-                                    }
-                                    context.startActivity(
-                                        Intent.createChooser(sendIntent, "Share Today's Step")
-                                    )
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("share_today_button"),
-                                shape = MaterialTheme.shapes.small,
-                                border = BorderStroke(1.dp, sacredColors.dawnGold.copy(alpha = 0.7f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = "Share today's affirmation",
-                                    tint = sacredColors.dawnGold,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                IconButton(
+                                    onClick = { onToggleBookmark(affirmation.dayNumber) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("bookmark_today_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isBookmarked) {
+                                            Icons.Rounded.Bookmark
+                                        } else {
+                                            Icons.Outlined.BookmarkBorder
+                                        },
+                                        contentDescription = if (isBookmarked) {
+                                            "Remove Day ${affirmation.dayNumber} from favorites"
+                                        } else {
+                                            "Save Day ${affirmation.dayNumber} to favorites"
+                                        },
+                                        tint = if (isBookmarked) sacredColors.dawnGold else sacredColors.subtleText
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val shareBody = buildString {
+                                            appendLine("Sacred Steps to Redemption · Day ${affirmation.dayNumber} of 365")
+                                            appendLine(affirmation.title)
+                                            appendLine()
+                                            appendLine(affirmation.scripture)
+                                            appendLine()
+                                            appendLine("“${affirmation.affirmationText}”")
+                                        }
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "Day ${affirmation.dayNumber}: ${affirmation.title}")
+                                            putExtra(Intent.EXTRA_TEXT, shareBody)
+                                        }
+                                        context.startActivity(
+                                            Intent.createChooser(sendIntent, "Share Today's Step")
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("share_today_button"),
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, sacredColors.dawnGold.copy(alpha = 0.7f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share today's affirmation",
+                                        tint = sacredColors.dawnGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Share",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Today <-> Podcast Bridge (Enhancement #1)
+                item {
+                    Surface(
+                        onClick = { onListenToDayPodcast(affirmation.dayNumber) },
+                        shape = MaterialTheme.shapes.medium,
+                        color = sacredColors.dawnGoldContainer,
+                        border = BorderStroke(1.dp, sacredColors.dawnGold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("today_listen_podcast_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = sacredColors.dawnGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Share Today",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = stringResource(
+                                        R.string.today_listen_podcast_title,
+                                        affirmation.dayNumber
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                                Text(
+                                    text = stringResource(R.string.today_listen_podcast_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = sacredColors.subtleText
+                                )
+                            }
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play Day ${affirmation.dayNumber} podcast",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Listen",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
                         }
                     }
@@ -572,7 +678,8 @@ fun TodayScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
                                             text = dateFormatter.format(Date(entry.timestamp)),
@@ -593,17 +700,34 @@ fun TodayScreen(
                                             }
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { onDeleteJournal(entry.id) },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("delete_journal_${entry.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Delete reflection",
-                                            tint = sacredColors.subtleText
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                editingEntry = entry
+                                                editDraft = entry.entryText
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("edit_journal_${entry.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = "Edit reflection",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { deletingEntry = entry },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("delete_journal_${entry.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Delete reflection",
+                                                tint = sacredColors.subtleText
+                                            )
+                                        }
                                     }
                                 }
                                 HorizontalDivider(
@@ -623,6 +747,84 @@ fun TodayScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    // Edit Reflection Dialog
+    val entryToEdit = editingEntry
+    if (entryToEdit != null) {
+        AlertDialog(
+            onDismissRequest = { editingEntry = null },
+            title = {
+                Text(
+                    text = "Edit Reflection",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = { editDraft = it },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_journal_dialog_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editDraft.isNotBlank(),
+                    onClick = {
+                        onUpdateJournal(entryToEdit, editDraft)
+                        editingEntry = null
+                    },
+                    modifier = Modifier.testTag("edit_journal_dialog_save")
+                ) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingEntry = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Delete Confirmation Dialog
+    val entryToDelete = deletingEntry
+    if (entryToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deletingEntry = null },
+            title = {
+                Text(
+                    text = "Remove Reflection?",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                Text(
+                    text = "This private reflection for Day ${entryToDelete.dayNumber} will be removed from this device.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteJournal(entryToDelete.id)
+                        deletingEntry = null
+                    },
+                    modifier = Modifier.testTag("delete_journal_dialog_confirm")
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingEntry = null }) {
+                    Text("Keep")
+                }
+            }
+        )
     }
 }
 

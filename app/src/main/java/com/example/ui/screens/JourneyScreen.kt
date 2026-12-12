@@ -25,15 +25,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -59,16 +64,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.Affirmation
+import com.example.domain.model.JournalEntry
 import com.example.domain.model.UserProgress
 import com.example.journal.MonthlyTransformationJournal
 import com.example.ui.theme.LocalSacredColors
 import com.example.util.SacredCalendar
+
+private enum class JourneyFilterMode(val label: String) {
+    ALL("All"),
+    FAVORITES("Favorites"),
+    JOURNALED("Journaled")
+}
 
 @Composable
 fun JourneyScreen(
     affirmations: List<Affirmation>,
     userProgress: UserProgress,
     journaledDays: Set<Int>,
+    allJournalEntries: List<JournalEntry>,
     monthlyJournals: List<MonthlyTransformationJournal>,
     monthlyJournalResponses: Map<String, String>,
     onSelectDay: (Int) -> Unit,
@@ -79,6 +92,8 @@ fun JourneyScreen(
     val todayInfo = remember { SacredCalendar.today() }
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
     var selectedMonth by rememberSaveable { mutableIntStateOf(todayInfo.monthNumber) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var filterMode by rememberSaveable { mutableStateOf(JourneyFilterMode.ALL) }
     var openedJournalMonth by rememberSaveable { mutableStateOf<Int?>(null) }
     val monthRowState = rememberLazyListState(
         initialFirstVisibleItemIndex = (todayInfo.monthNumber - 1).coerceAtLeast(0)
@@ -104,7 +119,47 @@ fun JourneyScreen(
         5 to "May", 6 to "Jun", 7 to "Jul", 8 to "Aug",
         9 to "Sep", 10 to "Oct", 11 to "Nov", 12 to "Dec"
     )
-    val filteredDays = affirmations.filter { it.monthNumber == selectedMonth }
+
+    val reflectionsByDay = remember(allJournalEntries) {
+        allJournalEntries.groupBy { it.dayNumber }
+    }
+    val trimmedQuery = searchQuery.trim()
+    val isSearchingOrFiltering = trimmedQuery.isNotEmpty() || filterMode != JourneyFilterMode.ALL
+
+    val filteredDays = remember(
+        affirmations,
+        selectedMonth,
+        trimmedQuery,
+        filterMode,
+        userProgress.bookmarkedDays,
+        journaledDays,
+        reflectionsByDay
+    ) {
+        val base = if (isSearchingOrFiltering) {
+            affirmations
+        } else {
+            affirmations.filter { it.monthNumber == selectedMonth }
+        }
+        val modeFiltered = when (filterMode) {
+            JourneyFilterMode.ALL -> base
+            JourneyFilterMode.FAVORITES -> base.filter { it.dayNumber in userProgress.bookmarkedDays }
+            JourneyFilterMode.JOURNALED -> base.filter { it.dayNumber in journaledDays }
+        }
+        if (trimmedQuery.isEmpty()) {
+            modeFiltered
+        } else {
+            val q = trimmedQuery.lowercase()
+            modeFiltered.filter { aff ->
+                aff.title.lowercase().contains(q) ||
+                    aff.scripture.lowercase().contains(q) ||
+                    aff.truthReframe.lowercase().contains(q) ||
+                    aff.affirmationText.lowercase().contains(q) ||
+                    aff.practiceAction.lowercase().contains(q) ||
+                    "day ${aff.dayNumber}".contains(q) ||
+                    reflectionsByDay[aff.dayNumber].orEmpty().any { it.entryText.lowercase().contains(q) }
+            }
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -148,125 +203,225 @@ fun JourneyScreen(
             }
 
             if (selectedSection == 0) {
-                item {
-                    LazyRow(
-                        state = monthRowState,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(monthNames) { (monthNum, shortName) ->
-                            FilterChip(
-                                selected = selectedMonth == monthNum,
-                                onClick = { selectedMonth = monthNum },
-                                label = {
-                                    Text(
-                                        text = "M$monthNum · $shortName",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.testTag("month_chip_$monthNum")
-                            )
+                item(key = "journey_search_and_filters") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search 365 affirmations and reflections",
+                                    tint = sacredColors.subtleText
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.testTag("journey_search_clear")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear search"
+                                        )
+                                    }
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.journey_search_placeholder),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("journey_search_input")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            JourneyFilterMode.entries.forEach { mode ->
+                                val countSuffix = when (mode) {
+                                    JourneyFilterMode.ALL -> ""
+                                    JourneyFilterMode.FAVORITES -> " (${userProgress.bookmarkedDays.size})"
+                                    JourneyFilterMode.JOURNALED -> " (${journaledDays.size})"
+                                }
+                                FilterChip(
+                                    selected = filterMode == mode,
+                                    onClick = { filterMode = mode },
+                                    label = {
+                                        Text(
+                                            text = "${mode.label}$countSuffix",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = sacredColors.dawnGoldContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    modifier = Modifier.testTag("journey_filter_${mode.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
 
-                items(filteredDays, key = { it.dayNumber }) { item ->
-                    val isToday = item.dayNumber == todayInfo.dayOfYear365
-                    val isCurrent = item.dayNumber == userProgress.currentDay || isToday
-                    val hasJournal = item.dayNumber in journaledDays
-                    val dayDateInfo = remember(item.dayNumber) {
-                        SacredCalendar.fromDayOfYear365(item.dayNumber)
+                if (!isSearchingOrFiltering) {
+                    item {
+                        LazyRow(
+                            state = monthRowState,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(monthNames) { (monthNum, shortName) ->
+                                FilterChip(
+                                    selected = selectedMonth == monthNum,
+                                    onClick = { selectedMonth = monthNum },
+                                    label = {
+                                        Text(
+                                            text = "M$monthNum · $shortName",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.testTag("month_chip_$monthNum")
+                                )
+                            }
+                        }
                     }
+                }
 
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (isCurrent) sacredColors.warmCard else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isCurrent) 1.5.dp else 1.dp,
-                            color = if (isCurrent) sacredColors.dawnGold else sacredColors.hairline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable { onSelectDay(item.dayNumber) }
-                            .testTag("journey_day_${item.dayNumber}")
-                    ) {
-                        Row(
+                if (filteredDays.isEmpty()) {
+                    item(key = "journey_empty_filter") {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = sacredColors.warmCard,
+                            border = BorderStroke(1.dp, sacredColors.hairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = when {
+                                    trimmedQuery.isNotEmpty() -> "No steps matched \"$trimmedQuery\"."
+                                    filterMode == JourneyFilterMode.FAVORITES -> "Tap the bookmark icon on any daily step to keep your favorite truths close."
+                                    else -> "Your journaled days will appear here as you write private reflections."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = sacredColors.subtleText,
+                                modifier = Modifier.padding(20.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredDays, key = { it.dayNumber }) { item ->
+                        val isToday = item.dayNumber == todayInfo.dayOfYear365
+                        val isCurrent = item.dayNumber == userProgress.currentDay || isToday
+                        val hasJournal = item.dayNumber in journaledDays
+                        val isBookmarked = item.dayNumber in userProgress.bookmarkedDays
+                        val dayDateInfo = remember(item.dayNumber) {
+                            SacredCalendar.fromDayOfYear365(item.dayNumber)
+                        }
+
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isCurrent) sacredColors.warmCard else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                color = if (isCurrent) sacredColors.dawnGold else sacredColors.hairline
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onSelectDay(item.dayNumber) }
+                                .testTag("journey_day_${item.dayNumber}")
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = if (item.isCompleted) {
-                                        sacredColors.sageContainer
-                                    } else {
-                                        sacredColors.warmCard
-                                    },
-                                    modifier = Modifier.size(44.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = if (item.isCompleted) {
+                                            sacredColors.sageContainer
+                                        } else {
+                                            sacredColors.warmCard
+                                        },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${item.dayNumber}",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column {
                                         Text(
-                                            text = "${item.dayNumber}",
+                                            text = buildString {
+                                                if (isToday) append("Today · ")
+                                                append("${dayDateInfo.weekdayShort}, ${dayDateInfo.monthShortName} ${dayDateInfo.dayOfMonth} · Week ${item.weekNumber}")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isToday) sacredColors.dawnGold else sacredColors.subtleText,
+                                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                        Text(
+                                            text = item.title,
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column {
-                                    Text(
-                                        text = buildString {
-                                            if (isToday) append("Today · ")
-                                            append("${dayDateInfo.weekdayShort}, ${dayDateInfo.monthShortName} ${dayDateInfo.dayOfMonth} · Week ${item.weekNumber}")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isToday) sacredColors.dawnGold else sacredColors.subtleText,
-                                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (hasJournal) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EditNote,
-                                        contentDescription = "Has private journal entry",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                if (item.isCompleted) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Walked in grace",
-                                        tint = sacredColors.sage,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                } else if (item.isLocked) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = "Unlock 365-day path",
-                                        tint = sacredColors.dawnGold,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isBookmarked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bookmark,
+                                            contentDescription = "Bookmarked favorite",
+                                            tint = sacredColors.dawnGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (hasJournal) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EditNote,
+                                            contentDescription = "Has private journal entry",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    if (item.isCompleted) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Walked in grace",
+                                            tint = sacredColors.sage,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else if (item.isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Unlock 365-day path",
+                                            tint = sacredColors.dawnGold,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

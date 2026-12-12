@@ -39,7 +39,11 @@ data class UserProgress(
     val reminderMinute: Int = 0,
     val darkModeOverride: Boolean? = null,
     val lastHeartMood: String = "",
-    val isReturningAfterGap: Boolean = false
+    val isReturningAfterGap: Boolean = false,
+    val bookmarkedDays: Set<Int> = emptySet(),
+    val trustedContactName: String = "",
+    val trustedContactPhone: String = "",
+    val lastCloudSyncAtMillis: Long = 0L
 )
 
 enum class HeartMood(val label: String, val gentleResponse: String) {

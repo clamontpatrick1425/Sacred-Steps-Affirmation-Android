@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Calm dawn sun and gentle ascending path in monochrome white for Android status bar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,4a1,1 0 0,1 1,1v2a1,1 0 1,1 -2,0V5a1,1 0 0,1 1,-1zM5.64,6.64a1,1 0 0,1 1.41,0l1.42,1.41a1,1 0 1,1 -1.42,1.42L5.64,8.05a1,1 0 0,1 0,-1.41zM18.36,6.64a1,1 0 0,1 0,1.41l-1.41,1.42a1,1 0 1,1 -1.42,-1.42l1.42,-1.41a1,1 0 0,1 1.41,0zM12,9a4.5,4.5 0 0,1 4.47,4H7.53A4.5,4.5 0 0,1 12,9zM3,15h18a1,1 0 1,1 0,2H3a1,1 0 1,1 0,-2zM6,19h12a1,1 0 1,1 0,2H6a1,1 0 1,1 0,-2z" />
+</vector>
